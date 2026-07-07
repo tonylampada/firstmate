@@ -209,6 +209,20 @@ In dry-run, `fm-x-dismiss.sh` records `{request_id, endpoint:"dismiss"}` to the 
 The live answer and follow-up bodies intentionally stay the same shape, including optional `image`; the relay distinguishes them by endpoint, and dismiss stays `{request_id}`.
 These paths need `jq` to build the JSON payload, but they run before token and network checks, so they need neither `FMX_PAIRING_TOKEN` nor `curl`.
 
+## Event hooks (config/event-hook)
+
+A generic, opt-in mechanism for pushing fleet-state transitions to an external consumer instead of having it poll for them.
+Off unless the firstmate home's gitignored `config/event-hook` file exists (or `FM_EVENT_HOOK` is exported), in which case it names one shell command.
+Absent means fully inert: every emission call site does one cheap existence check and returns, with no forked process and no output - zero behavior change for a home that never opts in.
+
+Four call sites emit an event, each at the point that already owns the underlying write: `bin/fm-spawn.sh` (`spawn`, after the task's meta is written), `bin/fm-teardown.sh` (`teardown`, once cleanup completes), `bin/fm-pr-check.sh` (`pr-check`, when a PR's ready state is recorded), and `bin/fm-watch.sh` (`status`, on any detected `state/<id>.status` or `state/<id>.turn-ended` change - independent of whether the watcher's own triage absorbs that wake or surfaces it to firstmate, since a progress-only note is still a fleet-state change worth pushing).
+No other file or path knows about this mechanism; a consumer that wants richer semantics (a kanban board, a dashboard, a notification bot) owns that mapping itself.
+
+The configured command runs with the event's fields as environment variables: `FM_EVENT_TYPE`, `FM_EVENT_TASK_ID`, `FM_EVENT_HOME`, `FM_EVENT_TS`, plus any extra `key=value` pairs the call site passed (each becomes `FM_EVENT_<KEY>`, upper-cased).
+It always runs fully detached and time-bounded (`FM_EVENT_HOOK_TIMEOUT`, default 5s) in a backgrounded subshell - fire-and-forget, so a slow or failing consumer never delays or breaks the caller, and never affects the caller's own stdout, stderr, or exit code.
+`FM_EVENT_HOOK` overrides `config/event-hook` when both are present.
+See `bin/fm-event-lib.sh` for the full contract.
+
 ## Environment variables
 
 Runtime tuning via environment variables (defaults shown):
@@ -241,6 +255,8 @@ FM_CHECK_TIMEOUT=30     # seconds allowed per slow check script
 FM_CREW_STATE_NM_TIMEOUT=10   # seconds allowed per no-mistakes query inside fm-crew-state.sh
 FM_CREW_STATE_RUNS_LIMIT=200  # recent no-mistakes runs rows scanned when cross-branch attribution falls back from axi status
 FM_CREW_STATE_BIN=bin/fm-crew-state.sh   # test override for the current-state reader used by provably-working watcher triage
+FM_EVENT_HOOK=          # command override for config/event-hook; wins when both are set
+FM_EVENT_HOOK_TIMEOUT=5 # seconds allowed for a configured event-hook command before it is killed
 FMX_PAIRING_TOKEN=      # X mode pairing token; .env opt-in authorizes replies and eligible lifecycle actions
 FMX_RELAY_URL=https://myfirstmate.io   # optional X relay override, mainly for local relay development
 FMX_ENV_FILE=           # optional alternate .env file for direct X client invocations; bootstrap still checks $FM_HOME/.env

@@ -57,6 +57,11 @@ mkdir -p "$STATE"
 # see bin/fm-backend.sh and docs/herdr-backend.md.
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
+# Generic opt-in event emission (docs/configuration.md "Event hooks"); inert
+# unless config/event-hook or FM_EVENT_HOOK is set, so this sourcing and the
+# emit calls below add no behavior for a home that never opts in.
+# shellcheck source=bin/fm-event-lib.sh
+. "$SCRIPT_DIR/fm-event-lib.sh"
 
 WATCH_LOCK="$STATE/.watch.lock"
 WATCH_PATH="$SCRIPT_DIR/fm-watch.sh"
@@ -434,6 +439,16 @@ while :; do
     done <<EOF
 $pending
 EOF
+    # Push an event per changed file, win or lose the actionable/benign
+    # classification below - a consumer wants to know about a progress note
+    # the watcher itself absorbs just as much as one that wakes firstmate.
+    # No-op when no hook is configured (fm_emit_event's own cheap gate).
+    for f in $files; do
+      task=$(basename "$f")
+      task=${task%.status}
+      task=${task%.turn-ended}
+      fm_emit_event status "$task" file="$(basename "$f")"
+    done
     reason="signal:$files"
     # Triage: a signal is ACTIONABLE when any of these holds (cheapest first):
     #   - the away-mode daemon owns triage (afk) and wants every wake;
